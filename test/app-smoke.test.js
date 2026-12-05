@@ -8,6 +8,7 @@ const assert = require("node:assert/strict");
 process.env.NODE_ENV = "test";
 process.env.DISCORD_TOKEN = "blueprint-test-token";
 process.env.DISCORD_CLIENT_ID = "123456789012345678";
+process.env.DISCORD_CLIENT_SECRET = "blueprint-test-discord-client-secret";
 process.env.DISCORD_SESSION_SECRET = "blueprint-test-session-secret-0123456789";
 process.env.BASE_URL = "http://localhost:3000";
 process.env.METRICS_TOKEN = "test-metrics-token-that-is-long-enough";
@@ -53,6 +54,35 @@ test("Express health and readiness routes are available without a Discord login"
   const cookie = home.headers.get("set-cookie")?.split(";", 1)[0];
   assert.match(csrfToken || "", /^[a-f0-9]{64}$/);
   assert.match(cookie || "", /^blueprint\.sid=/);
+
+  const dashboardRedirect = await fetch(`${origin}/dashboard`, {
+    headers: { Cookie: cookie },
+    redirect: "manual",
+  });
+  assert.equal(dashboardRedirect.status, 302);
+  assert.match(
+    dashboardRedirect.headers.get("location") || "",
+    /^\/auth\/discord\/start\?returnTo=%2Fdashboard$/,
+  );
+
+  const oauthStart = await fetch(`${origin}/auth/discord/start?returnTo=%2Fdashboard`, {
+    headers: { Cookie: cookie },
+    redirect: "manual",
+  });
+  assert.equal(oauthStart.status, 302);
+  const oauthLocation = new URL(oauthStart.headers.get("location"));
+  assert.equal(oauthLocation.origin, "https://discord.com");
+  assert.equal(oauthLocation.pathname, "/oauth2/authorize");
+  assert.equal(oauthLocation.searchParams.get("client_id"), process.env.DISCORD_CLIENT_ID);
+  assert.equal(oauthLocation.searchParams.get("scope"), "identify");
+  assert.ok(oauthLocation.searchParams.get("state"));
+  assert.equal(oauthLocation.searchParams.get("code_challenge_method"), "S256");
+
+  const invalidCallback = await fetch(
+    `${origin}/auth/discord/callback?code=unused&state=invalid`,
+    { headers: { Cookie: cookie }, redirect: "manual" },
+  );
+  assert.equal(invalidCallback.status, 400);
 
   const rejectedLogout = await fetch(`${origin}/logout`, {
     headers: { Cookie: cookie },

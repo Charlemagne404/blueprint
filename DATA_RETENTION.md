@@ -24,6 +24,9 @@ processor/controller terms before public launch.
 
 ## Discord and provider data
 
+- Blueprint uses Discord OAuth2 for dashboard sign-in. The local session stores the Discord user
+  identifier and display metadata needed for the dashboard; the short-lived Discord OAuth access
+  token is exchanged and discarded rather than stored in `sessions.db`.
 - Blueprint reads Discord guild, member, role, channel, message, and reaction metadata needed
   to validate permissions and run enabled modules. It does not copy the full Discord server
   into its local database.

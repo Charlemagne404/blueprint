@@ -32,7 +32,7 @@
 
 - [x] HTTP startup keeps `/healthz` available when Discord login fails; `/readyz` stays non-ready until Discord, control-center SQLite, and session SQLite are ready.
 - [x] Logout is POST-only for state changes, requires the session CSRF token, and clears the session cookie; return paths reject external, backslash, and control-character values.
-- [x] Production configuration rejects insecure auth APIs, malformed trusted login origins, and a missing `VANGUARD_BACKEND_API_KEY` when AI/resolution integration is enabled; configuration output strips URL credentials and query strings.
+- [x] Production configuration requires the Discord OAuth client secret, rejects insecure OAuth redirect URIs, and requires a missing `VANGUARD_BACKEND_API_KEY` when AI/resolution integration is enabled; configuration output strips URL credentials and query strings.
 - [x] Application runtime logs use bounded JSON events with redaction for credentials, cookies, API keys, session values, prompts, and token-like values.
 - [x] SQLite online backup and isolated restore verification cover both `control-center.db` and `sessions.db`; see `OPERATIONS.md`.
 - [x] `npm test` runs cleanly with the repository's `.env` present because the app smoke test explicitly uses a test environment.
@@ -40,7 +40,7 @@
 ### Repository controls completed in the 2026-08-25 readiness pass
 
 - [x] Auth and dashboard write paths have bounded, configurable rate limits with `429` and `Retry-After` responses.
-- [x] Auth and AI provider response bodies are capped before JSON parsing; AI requests have a per-user/channel cooldown.
+- [x] Discord OAuth and optional AI provider response bodies are capped before JSON parsing; AI requests have a per-user/channel cooldown.
 - [x] Automation cooldowns and active anti-raid lockdown state persist in SQLite across process restarts, while ticket creation remains limited to one open ticket per member/server.
 - [x] A token-protected `/metrics` endpoint exposes bounded request latency, failure, provider-outcome, cooldown, and module-task counters without guild/user labels.
 - [x] Tracked-file secret hygiene runs in CI and `npm run verify`; production configuration requires a private `METRICS_TOKEN`.
@@ -83,8 +83,8 @@
 
 ### 2. Security and configuration controls
 
-- [x] Production configuration rejects insecure auth APIs, malformed trusted login origins, missing required integration keys, weak production session secrets, and missing `METRICS_TOKEN`.
-- [x] Auth/session controls cover POST-only state changes, CSRF validation, session-cookie clearing, safe return paths, same-origin checks, and open-redirect protection in local regression coverage.
+- [x] Production configuration rejects insecure OAuth redirect URIs, missing required integration keys, weak production session secrets, and missing `METRICS_TOKEN`.
+- [x] OAuth/session controls cover state and PKCE validation, POST-only state changes, CSRF validation, session-cookie clearing, safe return paths, same-origin checks, and open-redirect protection in local regression coverage.
 - [x] Dashboard and AI provider responses are bounded before parsing, and auth/dashboard write paths have configurable rate limits with `429` and `Retry-After` responses.
 - [x] AI requests have a per-user/channel cooldown, and automation cooldowns persist across process restarts.
 - [x] Logs use bounded structured events with redaction for credentials, cookies, API keys, session values, prompts, and token-like values.

@@ -1,4 +1,3 @@
-const fs = require("node:fs");
 const crypto = require("node:crypto");
 const path = require("node:path");
 
@@ -24,23 +23,19 @@ const {
 
 const config = require("./config");
 const {
-  AUTH_ERROR_CODE,
-  AUTH_POPUP_MESSAGE_SOURCE,
-  AUTH_POPUP_MESSAGE_TYPE,
-  AUTH_POPUP_NAME,
-  buildAuthErrorPayload,
-  buildTrustedLoginOrigins,
-  mapAuthErrorCode,
-} = require("./auth-contract");
-const continentalIdBrowserGlobalPath = require.resolve("@continental/id-client/browser-global");
+  buildAuthorizationUrl,
+  buildSessionUser,
+  createOAuthTransaction,
+  exchangeDiscordCode,
+  fetchDiscordUser,
+  isOAuthTransactionFresh,
+} = require("./discord-oauth");
 const { createSessionStore } = require("./session-store");
-const { readResponseText } = require("./http-client");
 const logger = require("./logger");
 const { createMetrics, formatPrometheus } = require("./metrics");
 const { createRateLimiter } = require("./rate-limit");
 const { normalizeReturnTo, tokensMatch } = require("./security-utils");
 const {
-  renderAuthComplete,
   renderDashboard,
   renderGuildSettings,
   renderHome,
@@ -331,7 +326,6 @@ const invitePermissions = new PermissionsBitField([
 const addBotUrl =
   `https://discord.com/oauth2/authorize?client_id=${config.clientId}` +
   `&scope=bot%20applications.commands&permissions=${invitePermissions}`;
-const authPopupStaticDir = resolveAuthPopupStaticDir();
 
 app.set("trust proxy", config.trustProxy);
 app.use(express.json({ limit: "64kb" }));
@@ -365,30 +359,6 @@ app.use((request, response, next) => {
 });
 app.use(express.static(path.join(process.cwd(), "public")));
 app.use("/images", express.static(path.join(process.cwd(), "images")));
-app.get("/vendor/continental-id-client.js", (request, response) => {
-  response.sendFile(continentalIdBrowserGlobalPath);
-});
-if (authPopupStaticDir) {
-  app.use("/auth-popup", express.static(authPopupStaticDir));
-  app.get("/auth-popup", (request, response) => {
-    response.redirect(302, "/auth-popup/popup.html");
-  });
-  app.get("/auth-popup/:asset", (request, response, next) => {
-    const asset = path.basename(String(request.params.asset || ""));
-    const assetPath = path.join(authPopupStaticDir, asset);
-
-    if (!asset || !fs.existsSync(assetPath)) {
-      next();
-      return;
-    }
-
-    response.sendFile(assetPath);
-  });
-} else {
-  logger.warn("auth_popup_assets_unavailable", {
-    message: "Local Dashboard login assets were not found; /auth-popup is unavailable.",
-  });
-}
 app.use(ensureCsrfToken);
 app.use(requireTrustedOrigin);
 app.get("/favicon.ico", (request, response) => {
@@ -539,97 +509,63 @@ app.get("/data.json", (request, response) => {
   response.json(buildSiteData());
 });
 
-app.get("/auth/complete", (request, response) => {
-  response.send(
-    renderAuthComplete({
-      authConfig: getAuthClientConfig(request),
-      returnTo: normalizeReturnTo(request.query.returnTo),
-      sessionUser: response.locals.sessionUser,
+app.get("/auth/discord/start", authRateLimiter.middleware, (request, response) => {
+  const transaction = createOAuthTransaction({
+    returnTo: normalizeReturnTo(request.query.returnTo),
+  });
+  request.session.discordOAuth = transaction;
+
+  response.redirect(
+    302,
+    buildAuthorizationUrl({
+      clientId: config.clientId,
+      codeChallenge: transaction.codeChallenge,
+      redirectUri: config.discordOAuthRedirectUri,
+      state: transaction.state,
     }),
   );
 });
 
-app.post("/auth/session", authRateLimiter.middleware, requireCsrfToken, async (request, response, next) => {
-  const correlationId = crypto.randomUUID();
+app.get("/auth/discord/callback", authRateLimiter.middleware, async (request, response, next) => {
+  const transaction = request.session.discordOAuth;
+  const returnTo = transaction?.returnTo || "/dashboard";
+  delete request.session.discordOAuth;
+
   try {
-    const accessToken = normalizeToken(request.body.accessToken);
-    if (!accessToken) {
-      response
-        .status(400)
-        .set("X-Auth-Correlation-Id", correlationId)
-        .json(
-          buildAuthErrorPayload({
-            code: AUTH_ERROR_CODE.accessTokenMissing,
-            correlationId,
-            message: "Access token required.",
-          }),
-        );
+    if (
+      !transaction ||
+      !isOAuthTransactionFresh(transaction) ||
+      !tokensMatch(transaction.state, String(request.query.state || ""))
+    ) {
+      response.status(400).send("Invalid or expired Discord sign-in request.");
       return;
     }
 
-    const authPayload = await fetchAuthProfile(accessToken);
-    const sessionUser = buildSessionUser(authPayload);
+    if (request.query.error || !request.query.code) {
+      response.redirect(buildAuthStatusRedirect(returnTo, "cancelled"));
+      return;
+    }
+
+    const tokenPayload = await exchangeDiscordCode({
+      clientId: config.clientId,
+      clientSecret: config.discordClientSecret,
+      code: String(request.query.code),
+      codeVerifier: transaction.codeVerifier,
+      redirectUri: config.discordOAuthRedirectUri,
+    });
+    const discordUser = await fetchDiscordUser(tokenPayload.access_token);
+    const sessionUser = buildSessionUser(discordUser);
 
     await regenerateSession(request);
-    request.session.accessToken = accessToken;
     request.session.user = sessionUser;
     request.session.csrfToken = crypto.randomBytes(32).toString("hex");
-
-    response
-      .set("X-Auth-Correlation-Id", correlationId)
-      .json({
-      authenticated: true,
-      auth: {
-        code: "auth/ok",
-        correlationId,
-        popup: {
-          source: AUTH_POPUP_MESSAGE_SOURCE,
-          type: AUTH_POPUP_MESSAGE_TYPE,
-        },
-        sessionEstablished: true,
-      },
-      correlationId,
-      csrfToken: request.session.csrfToken,
-      discordLinked: sessionUser.discordLinked,
-      user: sessionUser,
-    });
+    response.redirect(returnTo);
   } catch (error) {
-    error.authCorrelationId = correlationId;
-    next(error);
+    error.authCorrelationId = response.locals.correlationId;
+    logger.error("discord_oauth_callback_failed", {}, error);
+    response.redirect(buildAuthStatusRedirect("/", "failed"));
   }
 });
-
-app.post(
-  "/auth/link/discord/start",
-  authRateLimiter.middleware,
-  requireAuthJson,
-  requireCsrfToken,
-  async (request, response, next) => {
-  try {
-    const payload = await fetchAuthJson("/api/auth/oauth/discord/link-start", {
-      accessToken: request.session.accessToken,
-      body: {
-        origin: config.baseUrl,
-        redirect: `${config.authCompleteUrl}?returnTo=${encodeURIComponent(
-          normalizeReturnTo(request.body.returnTo),
-        )}`,
-        returnTo: `${config.authCompleteUrl}?returnTo=${encodeURIComponent(
-          normalizeReturnTo(request.body.returnTo),
-        )}`,
-      },
-      headers: {
-        Origin: config.baseUrl,
-        Referer: `${config.baseUrl}${normalizeReturnTo(request.body.returnTo)}`,
-      },
-      method: "POST",
-    });
-
-    response.json(payload);
-  } catch (error) {
-    next(error);
-  }
-  },
-);
 
 app.get("/logout", (request, response) => {
   response.redirect("/");
@@ -661,7 +597,6 @@ app.get("/dashboard", requireAuthPage, async (request, response, next) => {
       renderDashboard({
         addBotUrl,
         authConfig: getAuthClientConfig(request),
-        discordLinked: Boolean(request.session.user.discordLinked),
         guilds,
         sessionUser: response.locals.sessionUser,
       }),
@@ -885,9 +820,7 @@ app.use((error, request, response, next) => {
   if (request.path.startsWith("/auth/")) {
     metrics.increment("auth_failures_total");
   }
-  const authCode =
-    error.code ||
-    (typeof error.statusCode === "number" ? mapAuthErrorCode(error.statusCode) : null);
+  const authCode = error.code || "";
   logger.error(
     "request_failed",
     {
@@ -911,23 +844,9 @@ app.use((error, request, response, next) => {
   }
 
   if (error.statusCode === 401) {
-    if (request.path.startsWith("/auth/")) {
-      response
-        .status(401)
-        .set("X-Auth-Correlation-Id", correlationId)
-        .json(
-          buildAuthErrorPayload({
-            code: authCode || AUTH_ERROR_CODE.invalidAccessToken,
-            correlationId,
-            message: error.message || "Authentication required.",
-          }),
-        );
-      return;
-    }
-
     request.session.destroy(() => {
       response.redirect(
-        `/auth/complete?returnTo=${encodeURIComponent(
+        `/auth/discord/start?returnTo=${encodeURIComponent(
           normalizeReturnTo(request.originalUrl || "/dashboard"),
         )}`,
       );
@@ -937,17 +856,7 @@ app.use((error, request, response, next) => {
 
   if (request.path.startsWith("/auth/")) {
     const statusCode = error.statusCode || 500;
-    response
-      .status(statusCode)
-      .set("X-Auth-Correlation-Id", correlationId)
-      .json(
-        buildAuthErrorPayload({
-          code: authCode || AUTH_ERROR_CODE.sessionSyncFailed,
-          correlationId,
-          message: error.message || "Authentication failed.",
-          retryable: statusCode >= 500,
-        }),
-      );
+    response.status(statusCode).send(error.message || "Authentication failed.");
     return;
   }
 
@@ -2564,7 +2473,7 @@ function requireMetricsAccess(request, response, next) {
 function requireAuthPage(request, response, next) {
   if (!request.session.user) {
     response.redirect(
-      `/auth/complete?returnTo=${encodeURIComponent(
+      `/auth/discord/start?returnTo=${encodeURIComponent(
         normalizeReturnTo(request.originalUrl || "/dashboard"),
       )}`,
     );
@@ -2637,6 +2546,21 @@ function requireCsrfToken(request, response, next) {
   }
 
   next();
+}
+
+function safeOriginFromUrl(value) {
+  try {
+    return new URL(value).origin;
+  } catch {
+    return "";
+  }
+}
+
+function buildAuthStatusRedirect(returnTo, status) {
+  const safePath = normalizeReturnTo(returnTo, "/");
+  const url = new URL(safePath, config.baseUrl);
+  url.searchParams.set("auth", status);
+  return `${url.pathname}${url.search}${url.hash}`;
 }
 
 function requireTrustedOrigin(request, response, next) {
@@ -2752,104 +2676,10 @@ function buildSiteData() {
   };
 }
 
-function requireAuthJson(request, response, next) {
-  if (!request.session.user || !request.session.accessToken) {
-    response.status(401).json({ message: "Authentication required." });
-    return;
-  }
-
-  next();
-}
-
-async function fetchAuthJson(
-  endpoint,
-  { accessToken, body, correlationId = "", headers: extraHeaders = {}, method = "GET" } = {},
-) {
-  const headers = { ...extraHeaders };
-  if (accessToken) {
-    headers.Authorization = `Bearer ${accessToken}`;
-  }
-  if (correlationId) {
-    headers["X-Auth-Correlation-Id"] = correlationId;
-  }
-  if (body !== undefined) {
-    headers["Content-Type"] = "application/json";
-  }
-
-  const result = await fetch(`${config.authApiBaseUrl}${endpoint}`, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(config.authRequestTimeoutSeconds * 1000),
-  });
-
-  const responseText = await readResponseText(result);
-  let payload = {};
-  try {
-    payload = responseText ? JSON.parse(responseText) : {};
-  } catch {
-    payload = {};
-  }
-
-  if (!result.ok) {
-    const error = new Error(payload.message || `Auth request failed with ${result.status}.`);
-    error.code = payload.error?.code || mapAuthErrorCode(result.status);
-    error.correlationId =
-      payload.error?.correlationId ||
-      payload.correlationId ||
-      result.headers.get("x-auth-correlation-id") ||
-      correlationId ||
-      "";
-    error.statusCode = result.status;
-    throw error;
-  }
-
-  return payload;
-}
-
-async function fetchAuthProfile(accessToken) {
-  const correlationId = crypto.randomUUID();
-  const payload = await fetchAuthJson("/api/auth/me", { accessToken, correlationId });
-  return payload.user || payload;
-}
-
-function buildSessionUser(user) {
-  const discordProvider = user.oauthProviders?.discord || {};
-  const avatarUrl = normalizeText(
-    user.profile?.avatar || discordProvider.avatarUrl || "",
-    "",
-    1000,
-  );
-
-  return {
-    avatarUrl,
-    discordLinked: Boolean(discordProvider.linked && discordProvider.providerUserId),
-    discordProviderUsername: normalizeText(discordProvider.username, "", 120),
-    discordUserId: normalizeText(discordProvider.providerUserId, "", 160),
-    id: normalizeText(user.userId || user.continentalId, "", 80),
-    username: normalizeText(user.displayName || user.username, "User", 80),
-  };
-}
-
 function getAuthClientConfig(request) {
-  const trustedLoginOrigins = buildTrustedLoginOrigins(
-    config.authLoginPopupUrl,
-    config.authTrustedLoginOrigins,
-    safeOriginFromUrl,
-  );
-
   return {
-    authApiBaseUrl: config.authApiBaseUrl,
-    authCompleteUrl: config.authCompleteUrl,
-    authLoginPopupUrl: config.authLoginPopupUrl,
-    baseUrl: config.baseUrl,
     csrfToken: request.session.csrfToken,
-    popupContract: {
-      messageSource: AUTH_POPUP_MESSAGE_SOURCE,
-      messageType: AUTH_POPUP_MESSAGE_TYPE,
-      popupName: AUTH_POPUP_NAME,
-    },
-    trustedLoginOrigins,
+    discordAuthStartUrl: "/auth/discord/start",
   };
 }
 
@@ -3050,10 +2880,6 @@ function clampDiscordMessage(value, maxLength = 1900) {
   return `${text.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
 }
 
-function normalizeToken(value) {
-  return normalizeText(value, "", 5000);
-}
-
 function normalizeId(value) {
   return /^\d{16,20}$/.test(String(value || "").trim()) ? String(value).trim() : "";
 }
@@ -3141,33 +2967,6 @@ function formatUpdatedAtLabel(value) {
     month: "short",
     timeZone: "UTC",
   }).format(date) + " UTC";
-}
-
-function safeOriginFromUrl(value) {
-  try {
-    return new URL(value).origin;
-  } catch {
-    return "";
-  }
-}
-
-function resolveAuthPopupStaticDir() {
-  const candidates = [
-    path.resolve(process.cwd(), "..", "Dashboard", "frontend", "login"),
-    path.resolve(process.cwd(), "..", "Dashboard", "login popup"),
-  ];
-
-  for (const candidate of candidates) {
-    if (!fs.existsSync(candidate)) {
-      continue;
-    }
-
-    if (fs.existsSync(path.join(candidate, "popup.html"))) {
-      return candidate;
-    }
-  }
-
-  return "";
 }
 
 let discordLoginInFlight = false;

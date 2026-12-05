@@ -1,15 +1,7 @@
 (function () {
   const config = window.BLUEPRINT_AUTH || {};
-  const continentalId = window.ContinentalIdClient || {};
-  const createContinentalPopupSessionHelper =
-    typeof continentalId.createContinentalPopupSessionHelper === "function"
-      ? continentalId.createContinentalPopupSessionHelper
-      : null;
-  const popupContract = config.popupContract || {};
-  const popupName = safeText(popupContract.popupName) || "continental-id-login";
   const currentPath = `${window.location.pathname}${window.location.search}`;
   const DEFAULT_WEEKDAYS = [1, 2, 3, 4, 5];
-  let activeAuthReturnTo = currentPath === "/" ? "/dashboard" : currentPath;
   const dateLabelFormatter = new Intl.DateTimeFormat("en-US", {
     month: "long",
     day: "numeric",
@@ -57,17 +49,6 @@
 
     notice.hidden = true;
     notice.textContent = "";
-  }
-
-
-  function buildAuthError(error, fallbackMessage) {
-    const code = safeText(error && error.code);
-    const correlationId = safeText(error && error.correlationId);
-    const message = safeText(error && error.message) || fallbackMessage;
-    const nextError = new Error(message);
-    nextError.code = code || "";
-    nextError.correlationId = correlationId || "";
-    return nextError;
   }
 
   function getModuleStateStorageKey() {
@@ -165,179 +146,36 @@
     });
   }
 
-  function buildAuthCompleteUrl(returnTo) {
-    const url = new URL(config.authCompleteUrl || `${window.location.origin}/auth/complete`);
-    url.searchParams.set("returnTo", returnTo || "/dashboard");
-    return url.toString();
-  }
-
-  function getCsrfHeaders() {
-    return config.csrfToken ? { "X-CSRF-Token": config.csrfToken } : {};
-  }
-
-  async function syncLocalSession(accessToken) {
-    const response = await fetch("/auth/session", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...getCsrfHeaders(),
-      },
-      body: JSON.stringify({ accessToken }),
-    });
-
-    if (!response.ok) {
-      const payload = await response.json().catch(() => ({}));
-      throw buildAuthError(payload.error, payload.message || "Could not sync your session.");
-    }
-
-    const payload = await response.json();
-    if (payload.csrfToken) {
-      config.csrfToken = payload.csrfToken;
-    }
-    return payload;
-  }
-
-  async function refreshDashboardAuth() {
-    const response = await fetch(`${config.authApiBaseUrl}/api/auth/refresh_token`, {
-      method: "POST",
-      credentials: "include",
-    });
-
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      throw buildAuthError(
-        payload.error,
-        payload.message || "Could not refresh your Dashboard session.",
-      );
-    }
-
-    const accessToken = safeText(payload.accessToken || payload.token);
-    if (!accessToken) {
-      throw buildAuthError(
-        { code: "auth/session-missing" },
-        payload.message || "No active Dashboard session was found.",
-      );
-    }
-
-    return accessToken;
-  }
-
-  async function syncFromDashboard(returnTo, options) {
-    const redirect = !options || options.redirect !== false;
-    const accessToken = await refreshDashboardAuth();
-    await syncLocalSession(accessToken);
-    if (redirect) {
-      window.location.href = returnTo || "/dashboard";
-    }
-  }
-
-  const popupAuthHelper =
-    createContinentalPopupSessionHelper &&
-    createContinentalPopupSessionHelper({
-      apiBaseUrl: config.authApiBaseUrl,
-      buildRedirectUrl: (returnTo) => buildAuthCompleteUrl(returnTo),
-      loginPopupUrl: config.authLoginPopupUrl,
-      onAccessToken: async (accessToken) => {
-        await syncLocalSession(accessToken);
-        window.location.href = activeAuthReturnTo || "/dashboard";
-      },
-      onError: (error) => {
-        const code = error.code || "auth/session-sync-failed";
-        if (code === "auth/message-origin-rejected") {
-          console.warn("[auth]", { code, correlationId: error.correlationId || "" });
-          return;
-        }
-
-      showAuthFeedback(error.message || "Authentication could not be completed.", "error");
-      const authCompleteMarker = document.querySelector("[data-auth-complete='true']");
-      if (authCompleteMarker) {
-        authCompleteMarker.textContent =
-          error.message || "No active Continental ID session was found. Use sign-in to continue.";
-      }
-      console.error("[auth]", {
-        code,
-        correlationId: error.correlationId || "",
-        });
-      },
-      onOauthLinked: async () => {
-        await syncFromDashboard(activeAuthReturnTo || currentPath);
-      },
-      popupName,
-      trustedLoginOrigins: config.trustedLoginOrigins || [],
-    });
-
-  function openLogin(returnTo) {
+  function beginDiscordLogin(returnTo) {
     clearAuthFeedback();
-    activeAuthReturnTo = returnTo || "/dashboard";
-    if (!popupAuthHelper) {
-      showAuthFeedback("Continental ID client failed to load.", "error");
-      return;
-    }
-    popupAuthHelper.open({ returnTo: activeAuthReturnTo });
-  }
-
-  async function startDiscordLink(returnTo, button) {
-    if (button) {
-      button.disabled = true;
-    }
-
-    try {
-      const response = await fetch("/auth/link/discord/start", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...getCsrfHeaders(),
-        },
-        body: JSON.stringify({ returnTo }),
-      });
-
-      if (response.status === 401) {
-        await syncFromDashboard(returnTo, { redirect: false });
-        await startDiscordLink(returnTo, button);
-        return;
-      }
-
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok || !payload.url) {
-        throw new Error(payload.message || "Could not start Discord linking.");
-      }
-
-      const popup = window.open(
-        payload.url,
-        "ContinentalIdDiscordLink",
-        "popup=yes,width=520,height=760,resizable=yes,scrollbars=yes",
-      );
-
-      if (!popup) {
-        window.location.href = payload.url;
-        return;
-      }
-
-      popup.focus();
-    } catch (error) {
-      showAuthFeedback(error.message || "Could not start Discord linking.", "error");
-    } finally {
-      if (button) {
-        button.disabled = false;
-      }
-    }
+    const loginUrl = new URL(
+      config.discordAuthStartUrl || "/auth/discord/start",
+      window.location.origin,
+    );
+    loginUrl.searchParams.set("returnTo", returnTo || "/dashboard");
+    window.location.assign(loginUrl.toString());
   }
 
   function bindLoginButtons() {
-    document.querySelectorAll("#login-button, #relogin-button").forEach((button) => {
-      button.addEventListener("click", () => openLogin(currentPath));
+    document.querySelectorAll("#login-button").forEach((button) => {
+      button.addEventListener("click", () => beginDiscordLogin(currentPath === "/" ? "/dashboard" : currentPath));
     });
   }
 
-  function bindLinkDiscordButton() {
-    const button = document.getElementById("connect-discord-button");
-    if (!button) {
+  function showAuthResultMessage() {
+    const authResult = new URLSearchParams(window.location.search).get("auth");
+    const messages = {
+      cancelled: "Discord sign-in was cancelled. You can try again whenever you are ready.",
+      failed: "Discord sign-in could not be completed. Please try again.",
+    };
+    if (!messages[authResult]) {
       return;
     }
 
-    button.addEventListener("click", () => {
-      startDiscordLink(currentPath, button);
-    });
+    showAuthFeedback(messages[authResult], "error");
+    const url = new URL(window.location.href);
+    url.searchParams.delete("auth");
+    window.history.replaceState({}, document.title, url.toString());
   }
 
   function bindCountdownControls() {
@@ -2308,31 +2146,9 @@
     });
   }
 
-  async function handleAuthComplete() {
-    const marker = document.querySelector("[data-auth-complete='true']");
-    if (!marker) {
-      return;
-    }
-
-    const returnTo = safeText(marker.getAttribute("data-return-to")) || "/dashboard";
-    activeAuthReturnTo = returnTo;
-
-    if (popupAuthHelper && (await popupAuthHelper.consumeRedirectResult())) {
-      return;
-    }
-
-    try {
-      await syncFromDashboard(returnTo);
-    } catch (error) {
-      marker.textContent =
-        error.message || "No active Continental ID session was found. Use sign-in to continue.";
-      showAuthFeedback(marker.textContent, "error");
-    }
-  }
-
   bindLandingMotion();
   bindLoginButtons();
-  bindLinkDiscordButton();
+  showAuthResultMessage();
   bindModuleCards();
   bindModuleJumpLinks();
   bindModuleLibraryFilter();
@@ -2341,5 +2157,4 @@
   bindGuildSearchControls();
   bindSettingsFormUX();
   focusFlashNotice();
-  handleAuthComplete();
 })();

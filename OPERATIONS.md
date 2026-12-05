@@ -15,9 +15,8 @@ Required production configuration includes:
 
 - `NODE_ENV=production`
 - HTTPS `BASE_URL`
-- explicit `AUTH_API_BASE_URL`
-- HTTPS `AUTH_LOGIN_POPUP_URL`
-- `DISCORD_TOKEN`, `DISCORD_CLIENT_ID`, and a unique 32-character `DISCORD_SESSION_SECRET`
+- HTTPS `DISCORD_OAUTH_REDIRECT_URI` (or the derived `${BASE_URL}/auth/discord/callback`)
+- `DISCORD_TOKEN`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, and a unique 32-character `DISCORD_SESSION_SECRET`
 - `VANGUARD_BACKEND_API_KEY` when AI or Continental ID server-side resolution is enabled
 - `TRUST_PROXY=1` when one HTTPS reverse proxy terminates TLS before Blueprint; use `0` for a direct HTTP development process
 
@@ -138,7 +137,7 @@ restore time in the release evidence packet. Do not commit generated backup dire
 2. Run `npm run verify:backup -- --backup-dir <backup-directory>` and retain its output.
 3. Check out the previous known-good release commit or tag.
 4. Run `npm ci` and the verification commands above.
-5. Confirm configuration compatibility, especially auth URLs, session secrets, AI settings,
+5. Confirm configuration compatibility, especially Discord OAuth settings, session secrets, AI settings,
    and any Discord permission or command changes.
 6. Start the service and verify health, readiness, public HTTPS, Discord login, and slash
    command registration.

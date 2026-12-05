@@ -12,9 +12,10 @@ function productionConfig(overrides = {}) {
     aiServerBaseUrl: "https://ai.example.test",
     authApiBaseUrl: "https://auth.example.test",
     authLoginPopupUrl: "https://login.example.test/popup.html",
-    authTrustedLoginOrigins: ["https://blueprint.example.test"],
     aiIntegrationConfigured: true,
     baseUrl: "https://blueprint.example.test",
+    discordClientSecret: "discord-client-secret",
+    discordOAuthRedirectUri: "https://blueprint.example.test/auth/discord/callback",
     continentalIdAuthBaseUrl: "https://auth.example.test",
     continentalIdDashboardUrl: "https://dashboard.example.test/settings",
     continentalIdLoginUrl: "https://login.example.test/popup.html",
@@ -42,6 +43,14 @@ test("production config rejects insecure auth endpoints and missing backend keys
   assert.match(result.errors.join("\n"), /VANGUARD_BACKEND_API_KEY is required/);
 });
 
+test("production config requires the Discord OAuth client secret", () => {
+  const result = config.validateRuntimeConfig(
+    productionConfig({ discordClientSecret: "" }),
+  );
+
+  assert.match(result.errors.join("\n"), /DISCORD_CLIENT_SECRET is required/);
+});
+
 test("production config requires a trusted TLS proxy hop", () => {
   const result = config.validateRuntimeConfig(productionConfig({ trustProxy: 0 }));
 
@@ -54,16 +63,6 @@ test("production config requires a private metrics endpoint token", () => {
   );
 
   assert.match(result.errors.join("\n"), /METRICS_TOKEN must be at least 32 characters/);
-});
-
-test("production config rejects trusted login values that are not origins", () => {
-  const result = config.validateRuntimeConfig(
-    productionConfig({
-      authTrustedLoginOrigins: ["https://blueprint.example.test/login"],
-    }),
-  );
-
-  assert.match(result.errors.join("\n"), /contains an invalid origin/);
 });
 
 test("production config accepts a complete HTTPS deployment shape", () => {

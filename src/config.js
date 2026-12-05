@@ -15,14 +15,11 @@ const {
 } = require("./ai-runtime");
 
 const DEFAULT_BASE_URL = "http://localhost:3000";
-const DEFAULT_AUTH_API_BASE_URL = "http://localhost:5000";
-const DEFAULT_AUTH_LOGIN_POPUP_URL = "https://login.continental-hub.com/popup.html";
-const DEFAULT_CONTINENTAL_ID_DASHBOARD_URL = "https://dashboard.continental-hub.com/?tab=settings";
 const DEFAULT_AI_SERVER_URL = "http://localhost:3001/ask";
 const isProduction = process.env.NODE_ENV === "production";
 
 const authApiBaseUrl = resolveOptionalBaseUrl(
-  process.env.AUTH_API_BASE_URL || DEFAULT_AUTH_API_BASE_URL,
+  process.env.AUTH_API_BASE_URL || "",
 );
 const aiServerBaseUrl = resolveAiBaseUrl(
   process.env.AI_SERVER_BASE_URL || "",
@@ -41,14 +38,6 @@ const aiIntegrationConfigured = Boolean(
     process.env.AI_SESSION_URL ||
     process.env.CONTINENTAL_ID_RESOLVE_URL,
 );
-const authTrustedLoginOrigins = String(
-  process.env.AUTH_TRUSTED_LOGIN_ORIGINS || "",
-)
-  .split(",")
-  .map((value) => value.trim())
-  .map(normalizeTrustedLoginOrigin)
-  .filter(Boolean);
-
 const config = {
   aiAskUrl: resolveAiServiceUrl("AI_ASK_URL", process.env.AI_ASK_URL || "", aiServerBaseUrl, "/ask"),
   aiChatStyle: (() => {
@@ -88,23 +77,22 @@ const config = {
     minimum: 1,
     maximum: 3600,
   }),
-  authLoginPopupUrl:
-    process.env.AUTH_LOGIN_POPUP_URL || DEFAULT_AUTH_LOGIN_POPUP_URL,
-  authTrustedLoginOrigins,
+  authLoginPopupUrl: String(process.env.AUTH_LOGIN_POPUP_URL || "").trim(),
   baseUrl: (process.env.BASE_URL || DEFAULT_BASE_URL).replace(/\/$/, ""),
   clientId: process.env.DISCORD_CLIENT_ID,
+  discordClientSecret: process.env.DISCORD_CLIENT_SECRET,
+  discordOAuthRedirectUri: String(process.env.DISCORD_OAUTH_REDIRECT_URI || "").trim(),
   continentalIdAuthBaseUrl,
   continentalIdBaseUrl,
   continentalIdDashboardUrl:
-    String(process.env.CONTINENTAL_ID_DASHBOARD_URL || DEFAULT_CONTINENTAL_ID_DASHBOARD_URL).trim(),
+    String(process.env.CONTINENTAL_ID_DASHBOARD_URL || "").trim(),
   continentalIdHealthUrl: resolveServiceUrl(
     process.env.CONTINENTAL_ID_HEALTH_URL || "",
     continentalIdBaseUrl,
     "/api/vanguard/health",
     "CONTINENTAL_ID_HEALTH_URL",
   ),
-  continentalIdLoginUrl:
-    String(process.env.CONTINENTAL_ID_LOGIN_URL || DEFAULT_AUTH_LOGIN_POPUP_URL).trim(),
+  continentalIdLoginUrl: String(process.env.CONTINENTAL_ID_LOGIN_URL || "").trim(),
   continentalIdResolveUrl: resolveServiceUrl(
     process.env.CONTINENTAL_ID_RESOLVE_URL || "",
     continentalIdBaseUrl,
@@ -143,7 +131,8 @@ const config = {
   vanguardInstanceId: String(process.env.VANGUARD_INSTANCE_ID || "").trim(),
 };
 
-config.authCompleteUrl = `${config.baseUrl}/auth/complete`;
+config.discordOAuthRedirectUri =
+  config.discordOAuthRedirectUri || `${config.baseUrl}/auth/discord/callback`;
 
 function validateRuntimeConfig(runtimeConfig = config) {
   const errors = [];
@@ -155,6 +144,9 @@ function validateRuntimeConfig(runtimeConfig = config) {
   if (!runtimeConfig.clientId) {
     errors.push("DISCORD_CLIENT_ID is required.");
   }
+  if (!runtimeConfig.discordClientSecret) {
+    errors.push("DISCORD_CLIENT_SECRET is required.");
+  }
   if (!runtimeConfig.sessionSecret) {
     errors.push("DISCORD_SESSION_SECRET is required.");
   }
@@ -163,32 +155,33 @@ function validateRuntimeConfig(runtimeConfig = config) {
   }
 
   validateUrl("BASE_URL", runtimeConfig.baseUrl, errors);
-  validateUrl("AUTH_API_BASE_URL", runtimeConfig.authApiBaseUrl, errors);
-  validateUrl("AUTH_LOGIN_POPUP_URL", runtimeConfig.authLoginPopupUrl, errors);
+  validateUrl("DISCORD_OAUTH_REDIRECT_URI", runtimeConfig.discordOAuthRedirectUri, errors);
+  validateOptionalUrl("AUTH_API_BASE_URL", runtimeConfig.authApiBaseUrl, errors);
+  validateOptionalUrl("AUTH_LOGIN_POPUP_URL", runtimeConfig.authLoginPopupUrl, errors);
   validateUrl("AI_SERVER_BASE_URL", runtimeConfig.aiServerBaseUrl, errors);
   validateUrl("AI_ASK_URL", runtimeConfig.aiAskUrl, errors);
   validateUrl("AI_CHAT_URL", runtimeConfig.aiChatUrl, errors);
   validateUrl("AI_SESSION_URL", runtimeConfig.aiSessionUrl, errors);
-  validateUrl("CONTINENTAL_ID_AUTH_BASE_URL", runtimeConfig.continentalIdAuthBaseUrl, errors);
-  validateUrl("CONTINENTAL_ID_LOGIN_URL", runtimeConfig.continentalIdLoginUrl, errors);
-  validateUrl("CONTINENTAL_ID_DASHBOARD_URL", runtimeConfig.continentalIdDashboardUrl, errors);
-  validateUrl("CONTINENTAL_ID_RESOLVE_URL", runtimeConfig.continentalIdResolveUrl, errors);
+  validateOptionalUrl("CONTINENTAL_ID_AUTH_BASE_URL", runtimeConfig.continentalIdAuthBaseUrl, errors);
+  validateOptionalUrl("CONTINENTAL_ID_LOGIN_URL", runtimeConfig.continentalIdLoginUrl, errors);
+  validateOptionalUrl("CONTINENTAL_ID_DASHBOARD_URL", runtimeConfig.continentalIdDashboardUrl, errors);
+  validateOptionalUrl("CONTINENTAL_ID_RESOLVE_URL", runtimeConfig.continentalIdResolveUrl, errors);
 
   if (runtimeConfig.isProduction) {
     if (!runtimeConfig.baseUrl.startsWith("https://")) {
       errors.push("BASE_URL must use HTTPS when NODE_ENV=production.");
     }
-    if (!runtimeConfig.authApiBaseUrl.startsWith("https://")) {
+    if (runtimeConfig.authApiBaseUrl && !runtimeConfig.authApiBaseUrl.startsWith("https://")) {
       errors.push("AUTH_API_BASE_URL must use HTTPS when NODE_ENV=production.");
     }
-    if (!runtimeConfig.authLoginPopupUrl.startsWith("https://")) {
+    if (runtimeConfig.authLoginPopupUrl && !runtimeConfig.authLoginPopupUrl.startsWith("https://")) {
       errors.push("AUTH_LOGIN_POPUP_URL must use HTTPS when NODE_ENV=production.");
+    }
+    if (!runtimeConfig.discordOAuthRedirectUri.startsWith("https://")) {
+      errors.push("DISCORD_OAUTH_REDIRECT_URI must use HTTPS when NODE_ENV=production.");
     }
     if (runtimeConfig.trustProxy < 1) {
       errors.push("TRUST_PROXY must be at least 1 when NODE_ENV=production.");
-    }
-    if (runtimeConfig.authApiBaseUrl === DEFAULT_AUTH_API_BASE_URL) {
-      errors.push("AUTH_API_BASE_URL must be set explicitly when NODE_ENV=production.");
     }
     if (String(runtimeConfig.sessionSecret || "").length < 32) {
       errors.push("DISCORD_SESSION_SECRET must be at least 32 characters when NODE_ENV=production.");
@@ -202,8 +195,6 @@ function validateRuntimeConfig(runtimeConfig = config) {
   } else if (String(runtimeConfig.sessionSecret || "").length > 0 && String(runtimeConfig.sessionSecret).length < 32) {
     warnings.push("DISCORD_SESSION_SECRET should be at least 32 characters before production deployment.");
   }
-
-  validateTrustedLoginOrigins(runtimeConfig.authTrustedLoginOrigins, runtimeConfig.isProduction, errors);
 
   return { errors, warnings };
 }
@@ -225,42 +216,20 @@ function parseTrustProxy(value, fallback = 0) {
   return Number.isInteger(parsed) && parsed >= 0 && parsed <= 10 ? parsed : fallback;
 }
 
-function validateTrustedLoginOrigins(origins, production, errors) {
-  for (const origin of origins || []) {
-    try {
-      const url = new URL(origin);
-      if (!["http:", "https:"].includes(url.protocol) || url.origin !== origin) {
-        errors.push(`AUTH_TRUSTED_LOGIN_ORIGINS contains an invalid origin: ${origin}`);
-        continue;
-      }
-      if (production && url.protocol !== "https:") {
-        errors.push(`AUTH_TRUSTED_LOGIN_ORIGINS must use HTTPS in production: ${origin}`);
-      }
-    } catch {
-      errors.push(`AUTH_TRUSTED_LOGIN_ORIGINS contains an invalid origin: ${origin}`);
-    }
-  }
-}
-
-function normalizeTrustedLoginOrigin(value) {
-  try {
-    const url = new URL(value);
-    if (url.pathname === "/" && !url.search && !url.hash && !url.username && !url.password) {
-      return url.origin;
-    }
-  } catch {
-    // Keep invalid values intact so validation reports the configured value.
-  }
-
-  return value;
-}
-
 function validateUrl(name, value, errors) {
   try {
     validateHttpUrl(name, value);
   } catch (error) {
     errors.push(error.message || `${name} must be a valid URL.`);
   }
+}
+
+function validateOptionalUrl(name, value, errors) {
+  if (!value) {
+    return;
+  }
+
+  validateUrl(name, value, errors);
 }
 
 config.validateRuntimeConfig = validateRuntimeConfig;

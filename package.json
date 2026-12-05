@@ -20,7 +20,6 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@continental/id-client": "https://github.com/Charlemagne404/continental-id-client/archive/d74f02e4c24ffb93e2753e64f414fe16006f5f8e.tar.gz",
     "better-sqlite3": "^12.1.1",
     "discord.js": "^14.19.3",
     "dotenv": "^16.6.1",

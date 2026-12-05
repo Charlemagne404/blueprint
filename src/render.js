@@ -68,7 +68,7 @@ function renderLayout({
         <input type="hidden" name="_csrf" value="${escapeHtml(authConfig.csrfToken || "")}" />
         <button class="button button-ghost" type="submit">Log out</button>
       </form>`
-    : `<button class="button button-ghost" id="login-button" type="button">Continue with Continental ID</button>`;
+    : `<button class="button button-ghost" id="login-button" type="button">Continue with Discord</button>`;
 
   const authMeta = sessionUser
     ? `<div class="user-chip">
@@ -181,7 +181,6 @@ function renderLayout({
     <script>
       window.BLUEPRINT_AUTH = ${JSON.stringify(authConfig)};
     </script>
-    <script src="/vendor/continental-id-client.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>`;
@@ -219,7 +218,6 @@ function renderDashboardAction(action) {
 function getDashboardOnboardingState({
   addBotUrl,
   attentionServers = 0,
-  discordLinked = false,
   guildCount = 0,
   sessionUser,
 }) {
@@ -229,20 +227,20 @@ function getDashboardOnboardingState({
   if (!sessionUser) {
     return {
       dashboardCopy:
-        "Sign in first, then link Discord and install Blueprint in a server you manage.",
+        "Sign in with Discord to see the servers you can manage and install Blueprint where you need it.",
       dashboardEyebrow: "Get started",
       dashboardTitle: "Open Blueprint by signing in first",
       headline: "Run Blueprint from one polished server dashboard.",
       key: "signed-out",
       lede:
-        "Continue with Continental ID to unlock the dashboard, link Discord, and manage installed servers without burying staff inside long slash commands.",
+        "Continue with Discord to verify your server-management permissions and manage installed servers without burying staff inside long slash commands.",
       primaryAction: {
         id: "login-button",
-        label: "Continue with Continental ID",
+        label: "Continue with Discord",
         type: "button",
       },
       progressLabel: "Start with sign-in",
-      progressText: "Blueprint setup starts with your Continental ID session.",
+      progressText: "Blueprint uses Discord OAuth2 to establish a secure dashboard session.",
       secondaryAction: {
         href: "/dashboard",
         label: "View installed servers",
@@ -251,41 +249,9 @@ function getDashboardOnboardingState({
       },
       stats: [],
       steps: [
-        { label: "Continue with Continental ID", status: "current", statusLabel: "Start" },
-        { label: "Link the Discord account you use to manage servers", status: "pending", statusLabel: "Next" },
+        { label: "Continue with Discord", status: "current", statusLabel: "Start" },
+        { label: "Find servers where you can manage Blueprint", status: "pending", statusLabel: "Next" },
         { label: "Install Blueprint in a server and finish setup", status: "pending", statusLabel: "Later" },
-      ],
-    };
-  }
-
-  if (!discordLinked) {
-    return {
-      dashboardCopy:
-        "Blueprint can only match you to manageable servers after the Discord account on your Continental ID profile is linked.",
-      dashboardEyebrow: "Link Discord",
-      dashboardTitle: "Link Discord before you load the server dashboard",
-      headline: "Link Discord before you open server setup.",
-      key: "discord-unlinked",
-      lede:
-        "Your Continental ID session is active. The next step is linking the Discord account tied to the servers you manage so Blueprint can load the right dashboard access.",
-      primaryAction: {
-        id: "connect-discord-button",
-        label: "Link Discord",
-        type: "button",
-      },
-      progressLabel: "Step 2 of 3",
-      progressText: "Finish account linking, then Blueprint can load the servers you manage.",
-      secondaryAction: {
-        href: "/dashboard",
-        label: "Open dashboard",
-        type: "link",
-        variant: "ghost",
-      },
-      stats: [],
-      steps: [
-        { label: "Continental ID session is active", status: "complete", statusLabel: "Done" },
-        { label: "Link the Discord account you manage servers with", status: "current", statusLabel: "Now" },
-        { label: "Install Blueprint in a server and continue setup", status: "pending", statusLabel: "Next" },
       ],
     };
   }
@@ -293,13 +259,13 @@ function getDashboardOnboardingState({
   if (guildCount === 0) {
     return {
       dashboardCopy:
-        "Your Discord account is linked. Add Blueprint to a server you manage, then return here to configure modules.",
+        "Your Discord account is verified. Add Blueprint to a server you manage, then return here to configure modules.",
       dashboardEyebrow: "Install Blueprint",
       dashboardTitle: "Add Blueprint to a server you manage",
       headline: "Install Blueprint in your first server.",
       key: "no-servers",
       lede:
-        "Account linking is done. The next step is adding Blueprint to a Discord server where you have setup rights so the dashboard can load a real server workspace.",
+        "The next step is adding Blueprint to a Discord server where you have setup rights so the dashboard can load a real server workspace.",
       primaryAction: {
         href: addBotUrl,
         label: "Add bot to a server",
@@ -314,11 +280,10 @@ function getDashboardOnboardingState({
         variant: "ghost",
       },
       stats: [
-        { label: "Discord link", value: "Ready" },
+        { label: "Discord access", value: "Ready" },
       ],
       steps: [
-        { label: "Continental ID session is active", status: "complete", statusLabel: "Done" },
-        { label: "Discord account is linked", status: "complete", statusLabel: "Done" },
+        { label: "Discord account is verified", status: "complete", statusLabel: "Done" },
         { label: "Install Blueprint in a server you manage", status: "current", statusLabel: "Now" },
       ],
     };
@@ -365,8 +330,7 @@ function getDashboardOnboardingState({
       { label: "Ready", value: String(Math.max(guildCount - attentionServers, 0)) },
     ],
     steps: [
-      { label: "Continental ID session is active", status: "complete", statusLabel: "Done" },
-      { label: "Discord account is linked", status: "complete", statusLabel: "Done" },
+      { label: "Discord account is verified", status: "complete", statusLabel: "Done" },
       {
         label:
           attentionServers > 0
@@ -490,7 +454,6 @@ function renderHome({ addBotUrl, authConfig, guilds = [], sessionUser }) {
 function renderDashboard({
   addBotUrl,
   authConfig,
-  discordLinked,
   guilds,
   sessionUser,
 }) {
@@ -512,7 +475,6 @@ function renderDashboard({
   const onboardingState = getDashboardOnboardingState({
     addBotUrl,
     attentionServers,
-    discordLinked,
     guildCount: sortedGuilds.length,
     sessionUser,
   });
@@ -575,8 +537,8 @@ function renderDashboard({
     })
     .join("");
 
-  const showOnboardingPanel = !discordLinked || sortedGuilds.length === 0;
-  const showServerControls = discordLinked && sortedGuilds.length > 0;
+  const showOnboardingPanel = sortedGuilds.length === 0;
+  const showServerControls = sortedGuilds.length > 0;
 
   const body = `
     <main class="dashboard-page" id="main-content">
@@ -1476,38 +1438,6 @@ function renderGuildSettings({
   });
 }
 
-function renderAuthComplete({ authConfig, returnTo, sessionUser }) {
-  const body = `
-    <main class="center-page">
-      <section class="center-panel">
-        <p class="eyebrow">Continental ID</p>
-        <h1>Finishing sign-in</h1>
-        <p class="lede">
-          This page refreshes your Dashboard session, reuses any active Continental ID session it
-          finds, syncs it into Blueprint, and returns you to the control center.
-        </p>
-        <div class="hero-actions">
-          <button class="button" id="relogin-button" type="button">Continue with Continental ID</button>
-        </div>
-        <p class="helper-text" data-auth-complete="true" data-return-to="${escapeHtml(returnTo)}">
-          Waiting for an active Continental ID session. If this device is already signed in, Blueprint will reuse it.
-        </p>
-      </section>
-    </main>
-  `;
-
-  return renderLayout({
-    authConfig,
-    body,
-    currentPath: "/auth/complete",
-    description: "Complete Blueprint sign-in and return to the control center.",
-    noindex: true,
-    pageHeading: "Finishing sign-in",
-    sessionUser,
-    title: "Complete Sign-In",
-  });
-}
-
 function renderLegalPage({
   authConfig,
   currentPath,
@@ -1564,7 +1494,7 @@ function renderPrivacyPage({ authConfig, sessionUser }) {
       {
         title: "What Blueprint stores",
         paragraphs: [
-          "Blueprint stores the service data needed to operate the website and Discord bot: an authenticated website session, the linked Discord account identifier provided by Continental ID, and per-server configuration saved through the dashboard.",
+          "Blueprint stores the service data needed to operate the website and Discord bot: an authenticated website session, the Discord account identifier returned by Discord OAuth2, and per-server configuration saved through the dashboard.",
           "Server settings can include channel and role IDs, module toggles, message templates, runtime state such as leveling and ticket records, suggestion numbering, starboard references, and modmail routing mappings.",
         ],
       },
@@ -1577,8 +1507,14 @@ function renderPrivacyPage({ authConfig, sessionUser }) {
       {
         title: "How data is used",
         paragraphs: [
-          "This data is used to sign you in, determine which Discord servers you are allowed to manage, and apply the settings you save for each server.",
+          "Blueprint uses Discord OAuth2 to identify you, determine which installed Discord servers you are allowed to manage, and apply the settings you save for each server. Discord handles the sign-in and authorization screen.",
           "Blueprint does not need broad personal-profile data to perform its core workflow. It uses only the fields required to match authenticated users to Discord access and persist server configuration.",
+        ],
+      },
+      {
+        title: "Credential handling",
+        paragraphs: [
+          "Blueprint never asks for or stores your Discord password, bot token, or password for another service. The dashboard redirects authentication to Discord's official OAuth2 authorization flow and receives only the authorization result needed to establish a Blueprint session.",
         ],
       },
       {
@@ -1621,7 +1557,7 @@ function renderTermsPage({ authConfig, sessionUser }) {
       {
         title: "Service scope",
         paragraphs: [
-          "Blueprint provides a dashboard-first control center for managing modular Discord bot features on a per-server basis. Access to some functionality depends on a valid sign-in session and the permissions of your linked Discord account.",
+          "Blueprint provides a dashboard-first control center for managing modular Discord bot features on a per-server basis. Dashboard access depends on a valid Discord OAuth2 session and the permissions of your Discord account.",
         ],
       },
       {
@@ -1684,7 +1620,6 @@ function renderNotFoundPage({ authConfig, sessionUser }) {
 }
 
 module.exports = {
-  renderAuthComplete,
   renderDashboard,
   renderGuildSettings,
   renderHome,

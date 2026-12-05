@@ -81,37 +81,39 @@ Complex setup belongs in the website, not in oversized slash-command trees.
 
 ## Access Model
 
-Blueprint uses the Continental ID auth flow for website access.
+Blueprint uses Discord OAuth2 for website access. Discord handles the sign-in and
+authorization screen; Blueprint never asks users for a Discord password, bot token, or
+password for another service.
 
-Users sign in with Continental ID, Blueprint reads the linked Discord identity from that authenticated profile, and the dashboard only exposes servers where:
+After authentication, the dashboard only exposes servers where:
 
 - the bot is installed
-- the linked Discord account is a member
+- the authenticated Discord account is a member
 - that member has `Manage Server` or `Administrator`
 
-The AI module uses the same Continental identity linkage for Discord-side access. Blueprint resolves the author's linked Discord identity through the Dashboard backend before it will answer in the configured AI channel or accept `/ai`.
+The optional AI module can still use Continental ID server-side for access checks. That
+integration is separate from the core dashboard login.
 
 ## Local Development
 
 1. Create a Discord application and bot in the [Discord Developer Portal](https://discord.com/developers/applications).
 2. Enable the `Server Members Intent` for the bot.
-3. Make sure the Dashboard auth backend is running and its Discord provider is configured.
-4. Allow the Blueprint origin in the Dashboard auth backend redirect settings.
-5. Use the pinned production runtime from `.nvmrc` (Node.js `22.23.2`) or a compatible Node.js 22 release.
-6. Install the locked dependencies:
+3. Add `https://your-blueprint-domain.example/auth/discord/callback` as an OAuth2 redirect URI for the Discord application.
+4. Use the pinned production runtime from `.nvmrc` (Node.js `22.23.2`) or a compatible Node.js 22 release.
+5. Install the locked dependencies:
 
 ```bash
 npm ci
 ```
 
-7. Set the required environment variables.
-8. Start the app:
+6. Set the required environment variables.
+7. Start the app:
 
 ```bash
 npm start
 ```
 
-9. Open:
+8. Open:
 
 ```text
 http://localhost:3000
@@ -122,9 +124,8 @@ http://localhost:3000
 ```text
 DISCORD_TOKEN=
 DISCORD_CLIENT_ID=
+DISCORD_CLIENT_SECRET=
 DISCORD_SESSION_SECRET=
-AUTH_API_BASE_URL=
-AUTH_LOGIN_POPUP_URL=
 ```
 
 For production, also set:
@@ -135,15 +136,14 @@ BASE_URL=https://your-blueprint-domain.example
 DATA_DIR=/var/lib/blueprint
 ```
 
+`DISCORD_CLIENT_SECRET` is the OAuth2 client secret for the same Discord application as
+`DISCORD_CLIENT_ID`; keep it in the service environment and never expose it to the browser.
 `DISCORD_SESSION_SECRET` should be a unique random value of at least 32 characters. When
-`NODE_ENV=production`, startup fails if required URLs are invalid, `BASE_URL` is not HTTPS,
-the auth API is not HTTPS, or the session secret is too short. If AI or Continental ID
+`NODE_ENV=production`, startup fails if required URLs are invalid, `BASE_URL` or the OAuth2
+redirect URI is not HTTPS, or the session secret is too short. If AI or Continental ID
 server-side resolution is explicitly configured, the Vanguard backend key is required too.
 Set `TRUST_PROXY` to the number of trusted reverse-proxy hops (normally `1` behind the
 production HTTPS proxy); keep it `0` when serving the app directly.
-
-The Continental ID client is installed from a pinned GitHub commit archive, so `npm ci`
-works from a clean checkout without requiring a sibling `../continental-id-client` directory.
 
 ## Optional Environment Variables
 
@@ -152,7 +152,7 @@ BASE_URL=http://localhost:3000
 DATA_DIR=./data
 PORT=3000
 DISCORD_GUILD_ID=
-AUTH_TRUSTED_LOGIN_ORIGINS=
+DISCORD_OAUTH_REDIRECT_URI=https://your-blueprint-domain.example/auth/discord/callback
 SESSION_COOKIE_NAME=blueprint.sid
 AUTH_REQUEST_TIMEOUT_SECONDS=10
 TRUST_PROXY=0
@@ -180,12 +180,12 @@ AI_TEMPERATURE=
 AI_TOP_P=
 AI_NUM_PREDICT=
 AI_REPEAT_PENALTY=
-CONTINENTAL_ID_BASE_URL=http://localhost:5000
-CONTINENTAL_ID_AUTH_BASE_URL=http://localhost:5000
+CONTINENTAL_ID_BASE_URL=
+CONTINENTAL_ID_AUTH_BASE_URL=
 CONTINENTAL_ID_HEALTH_URL=
 CONTINENTAL_ID_RESOLVE_URL=
-CONTINENTAL_ID_LOGIN_URL=https://login.continental-hub.com/popup.html
-CONTINENTAL_ID_DASHBOARD_URL=https://dashboard.continental-hub.com/?tab=settings
+CONTINENTAL_ID_LOGIN_URL=
+CONTINENTAL_ID_DASHBOARD_URL=
 VANGUARD_BACKEND_API_KEY=
 VANGUARD_BACKEND_KEY_HEADER=X-Vanguard-Api-Key
 VANGUARD_INSTANCE_HEADER=X-Vanguard-Instance-Id
